@@ -8,7 +8,7 @@ Monitor a Klipper 3D printer from your Mac’s desktop. A small window shows liv
 
 You need macOS 14 or later on Apple silicon or Intel, a printer running Klipper and Moonraker, and an MJPEG camera.
 
-1. [Download Klipper Vista 1.0 for macOS](https://github.com/gonzalezcalleja/klipper_viewer/releases/download/v1.0/Klipper-Vista-1.0-macOS.zip).
+1. [Download Klipper Vista 1.0 for macOS](https://github.com/gonzalezcalleja/klipper_viewer/releases/download/v1.0/Klipper-Vista-1.0-macOS.zip?download=1).
 2. Unzip the download and drag **Klipper Vista** to **Applications**.
 3. Open the app and allow local network access if prompted.
 
