@@ -44,10 +44,11 @@ final class Model: ObservableObject {
   @Published var eta = "—"
   @Published var progress = 0.0
   @Published var pinned = prefs.bool(forKey: "pin")
-  var active = false, known = false
+  var active = false, known = false, fault = false
   func update(_ s: Dict?) {
     let stats = s?["print_stats"] as? Dict
-    let code = stats?["state"] as? String ?? ""
+    let code = PrintState.read(s)?.rawValue ?? ""
+    fault = code == "error" || code == "shutdown"
     known = !code.isEmpty
     active = ["printing", "paused"].contains(code)
     state =
@@ -55,10 +56,17 @@ final class Model: ObservableObject {
         "printing": tr("Printing", "Imprimiendo"), "standby": tr("Idle", "En espera"),
         "complete": tr("Complete", "Finalizada"),
         "paused": tr("Paused", "En pausa"), "cancelled": tr("Canceled", "Cancelada"),
-        "error": "Error",
+        "error": "Error", "shutdown": tr("Shutdown", "Detenida"),
+        "startup": tr("Starting", "Iniciando"),
       ][code] ?? (s == nil ? tr("Offline", "Sin conexión") : tr("No data", "Sin datos"))
     file = (stats?["filename"] as? String ?? "").replacingOccurrences(of: ".gcode", with: "")
     if file.isEmpty { file = tr("Main camera", "Cámara principal") }
+    if code == "shutdown" {
+      let reason = (s?["webhooks"] as? Dict)?["state_message"] as? String
+      file =
+        reason?.components(separatedBy: .newlines).first
+        ?? tr("Printer stopped", "Impresora detenida")
+    }
     func temp(_ name: String) -> String {
       guard let t = (s?[name] as? Dict)?["temperature"] as? Double else { return "—" }
       return String(format: "%.0f°", t)
@@ -85,7 +93,7 @@ struct Card: View {
         Text(m.config.name).lineLimit(1).truncationMode(.tail).font(
           .system(size: 14, weight: .semibold))
         Spacer()
-        Circle().fill(m.active ? mint : .orange).frame(width: 6, height: 6)
+        Circle().fill(m.fault ? .red : (m.active ? mint : .orange)).frame(width: 6, height: 6)
         Text(m.state).fixedSize().font(.system(size: 12, weight: .medium))
         Button(action: menu) {
           Image(systemName: m.pinned ? "pin.fill" : "ellipsis.circle").frame(width: 24, height: 28)
@@ -105,7 +113,8 @@ struct Card: View {
       }.frame(width: 336, height: 252)
       VStack(spacing: 10) {
         HStack {
-          Text(m.file).lineLimit(1).truncationMode(.middle).foregroundStyle(.white.opacity(0.82))
+          Text(m.file).help(m.file).lineLimit(1).truncationMode(.middle).foregroundStyle(
+            .white.opacity(0.82))
           Spacer()
           Text("\(Int((100*m.progress).rounded()))%").bold().foregroundStyle(mint)
         }
@@ -157,6 +166,8 @@ final class Panel: NSPanel {
 }
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let m = Model(), feed = Feed(), menu = NSMenu()
+  lazy var alerts = PrintAlerts()
+  var monitor = PrintMonitor()
   var editor: NSWindow?
   var timer: Timer?, query: URLSessionDataTask?, generation = 0
   var key = ""
@@ -186,8 +197,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     installEditMenu()
     bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    bar.button?.image = NSImage(
-      systemSymbolName: "cube.transparent", accessibilityDescription: "Klipper Vista")
+    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+      let icon = NSImage(contentsOf: url)
+    {
+      icon.size = NSSize(width: 21, height: 21)
+      icon.accessibilityDescription = "Klipper Vista"
+      bar.button?.image = icon
+    } else {
+      bar.button?.image = NSImage(
+        systemSymbolName: "cube.transparent", accessibilityDescription: "Klipper Vista")
+    }
     menu.delegate = self
     bar.menu = menu
     panel = Panel(
@@ -229,7 +248,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     panel.level =
       m.pinned
       ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-    if hidden || (autoHide && m.known && !m.active) {
+    if hidden || (autoHide && m.known && !m.active && !m.fault) {
       panel.orderOut(nil)
     } else {
       panel.orderFrontRegardless()
@@ -259,6 +278,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard self.generation == id else { return }
         self.busy = false
         self.m.update(status)
+        if let event = self.monitor.observe(PrintState.read(status)) {
+          self.alerts.notify(event, printer: self.m.config.name, status: status)
+        }
         if code == 401 || code == 403 { self.m.state = tr("Access denied", "Acceso denegado") }
         self.bar.button?.toolTip = "Klipper Vista · " + self.m.state
         if self.autoHide { self.show() }
@@ -269,6 +291,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func restart() {
     guard !m.config.server.isEmpty else { return }
+    alerts.start()
     generation += 1
     query?.cancel()
     busy = false
@@ -294,6 +317,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
           c: m.config, initial: m.config, hasKey: hasKey,
           apply: { config, key in
             self.key = key
+            if self.m.config.server != config.server { self.monitor = PrintMonitor() }
             self.m.config = config
             self.restart()
           }, close: { [weak w] in w?.close() }))

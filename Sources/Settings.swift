@@ -67,7 +67,7 @@ struct Config: Codable, Equatable {
   func request(_ key: String) -> URLRequest {
     let url = URL(
       string: server
-        + "/printer/objects/query?print_stats&display_status&extruder=temperature&heater_bed=temperature"
+        + "/printer/objects/query?webhooks=state,state_message&print_stats&display_status&extruder=temperature&heater_bed=temperature"
     )!
     var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
     if !key.isEmpty { r.setValue(key, forHTTPHeaderField: "X-Api-Key") }
@@ -78,7 +78,8 @@ enum Vault {
   static func query(_ server: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "app.klippervista.viewer.Moonraker",
+      kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.klippervista.viewer")
+        + ".Moonraker",
       kSecAttrAccount as String: server,
     ]
   }
@@ -139,7 +140,8 @@ func statusData(_ data: Data?, _ response: URLResponse?) throws -> Dict {
         : tr("Moonraker returned HTTP \(code).", "Moonraker respondió con HTTP \(code)."))
   }
   guard let d = data, let j = (try? JSONSerialization.jsonObject(with: d)) as? Dict,
-    let s = (j["result"] as? Dict)?["status"] as? Dict, s["print_stats"] != nil
+    let s = (j["result"] as? Dict)?["status"] as? Dict,
+    s["print_stats"] != nil || PrintState.read(s) == .shutdown
   else {
     throw Problem(
       tr(
@@ -166,6 +168,7 @@ func statusData(_ data: Data?, _ response: URLResponse?) throws -> Dict {
 }
 struct SettingsView: View {
   @AppStorage("language") var language = "system"
+  @AppStorage("alerts") var alerts = true
   @State var c: Config
   @State var secret = ""
   @State var removeKey = false
@@ -295,6 +298,12 @@ struct SettingsView: View {
           ).font(.caption).foregroundStyle(.secondary)
         }
         Section(tr("Print status", "Estado de impresión")) {
+          HStack {
+            Toggle(tr("Status notifications", "Notificaciones de estado"), isOn: $alerts)
+              .onChange(of: alerts) { _, on in if on { controller.alerts.start() } }
+            Spacer()
+            Button(tr("Test alert", "Probar aviso")) { controller.alerts.test() }.disabled(!alerts)
+          }
           Stepper(
             tr("Refresh every \(c.seconds) s", "Actualizar cada \(c.seconds) s"), value: $c.seconds,
             in: 1...120)
