@@ -67,7 +67,7 @@ struct Config: Codable, Equatable {
   func request(_ key: String) -> URLRequest {
     let url = URL(
       string: server
-        + "/printer/objects/query?webhooks=state,state_message&print_stats&display_status&extruder=temperature&heater_bed=temperature"
+        + "/printer/objects/query?webhooks=state,state_message&print_stats&display_status&extruder=temperature,target&heater_bed=temperature,target&gcode_move=gcode_position"
     )!
     var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
     if !key.isEmpty { r.setValue(key, forHTTPHeaderField: "X-Api-Key") }
@@ -168,6 +168,7 @@ func statusData(_ data: Data?, _ response: URLResponse?) throws -> Dict {
 }
 struct SettingsView: View {
   @AppStorage("language") var language = "system"
+  @AppStorage("alertPhotos") var alertPhotos = true
   @AppStorage("alerts") var alerts = true
   @State var c: Config
   @State var secret = ""
@@ -304,6 +305,10 @@ struct SettingsView: View {
             Spacer()
             Button(tr("Test alert", "Probar aviso")) { controller.alerts.test() }.disabled(!alerts)
           }
+          Toggle(
+            tr("Camera photo on completion or error", "Foto de la cámara al finalizar o fallar"),
+            isOn: $alertPhotos
+          ).disabled(!alerts)
           Stepper(
             tr("Refresh every \(c.seconds) s", "Actualizar cada \(c.seconds) s"), value: $c.seconds,
             in: 1...120)
@@ -319,6 +324,9 @@ struct SettingsView: View {
           ).fixedSize(horizontal: false, vertical: true)
         }
         HStack {
+          if initial.server.isEmpty {
+            Button(tr("Demo", "Demo")) { controller.demoMode() }.disabled(checking)
+          }
           Button(tr("Test Connection", "Probar conexión"), action: test).disabled(checking)
           if checking { ProgressView().controlSize(.small) }
           Spacer()
@@ -330,6 +338,6 @@ struct SettingsView: View {
             checking)
         }
       }.padding(16)
-    }.frame(width: 530, height: 672).onDisappear { probe?.cancel() }
+    }.frame(width: 530, height: 718).onDisappear { probe?.cancel() }
   }
 }
